@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#08111f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FPV VR">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<title>FPV VR Simulator</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:rgba(8,17,31,.86);--line:rgba(130,190,255,.25);--cyan:#55dcff;--white:#edf7ff}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:var(--white);touch-action:none}
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+.top{position:absolute;top:env(safe-area-inset-top,10px);left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.brand,.telemetry,.panel{background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(12px);border-radius:14px;padding:9px 12px;box-shadow:0 8px 28px #0005}
+.brand strong{display:block;letter-spacing:.08em;font-size:13px}.brand small{color:#9ab4c9;font-size:10px}
+.telemetry{font:11px ui-monospace,monospace;color:#b9d6e9;line-height:1.55;text-align:right}
+#crosshair{position:absolute;left:50%;top:50%;width:24px;height:24px;transform:translate(-50%,-50%);opacity:.9}
+#crosshair:before,#crosshair:after{content:"";position:absolute;background:#dffaff;box-shadow:0 0 8px #42dfff}
+#crosshair:before{width:1px;height:24px;left:12px}#crosshair:after{height:1px;width:24px;top:12px}
+#menu{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;justify-content:center;gap:8px;pointer-events:auto}
+button,select{border:1px solid var(--line);background:rgba(9,23,40,.92);color:var(--white);border-radius:12px;padding:10px 12px;font-size:12px;font-weight:650;min-height:40px}
+button:active{background:#16405b}button.primary{background:#087da0;border-color:#55dcff}
+#help{position:fixed;left:12px;right:12px;top:76px;max-width:520px;margin:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;font-size:12px;line-height:1.45;pointer-events:auto}
+#help.hidden{display:none}
+#stick{position:fixed;left:22px;bottom:100px;width:116px;height:116px;border-radius:50%;border:1px solid #8acfff66;background:#102b4266;pointer-events:auto;touch-action:none}
+#nub{position:absolute;width:46px;height:46px;left:35px;top:35px;border-radius:50%;background:#5bdcff99;border:1px solid #b7f3ff}
+#throttle{position:fixed;right:22px;bottom:100px;width:54px;height:116px;border-radius:28px;border:1px solid #8acfff66;background:#102b4266;pointer-events:auto;touch-action:none}
+#throttle:after{content:"THR";position:absolute;bottom:8px;left:12px;font-size:9px;color:#bdefff}
+#thrNub{position:absolute;left:7px;top:52px;width:38px;height:38px;border-radius:50%;background:#5bdcff99;border:1px solid #b7f3ff}
+#toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#071725ed;border:1px solid var(--line);padding:12px 16px;border-radius:12px;max-width:85%;text-align:center;font-size:13px;display:none}
+.vr #help{display:none}.vr #menu{opacity:.22}.vr #menu:active{opacity:1}
+@media(min-width:800px){#menu{bottom:18px}#stick{left:28px;bottom:90px}#throttle{right:28px;bottom:90px}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud">
+ <div class="top">
+  <div class="brand"><strong>FPV VR SIMULATOR</strong><small>3D FLIGHT LAB · BETA</small></div>
+  <div class="telemetry"><span id="speed">SPD 0</span><br><span id="alt">ALT 2.0</span><br><span id="mode">NORMAL</span></div>
+ </div>
+ <div id="crosshair"></div>
+</div>
+<div id="help">
+ <b>Controles</b><br>
+ Izquierda: inclinar/girar · Derecha: acelerador. También puedes usar un mando Bluetooth (sticks).<br>
+ <b>VR:</b> pulsa «VR dividido» y coloca el iPhone horizontal en las gafas Cardboard. Para seguimiento de cabeza, pulsa «Activar giroscopio» y acepta el permiso de iOS.
+</div>
+<div id="stick"><div id="nub"></div></div>
+<div id="throttle"><div id="thrNub"></div></div>
+<div id="menu">
+ <select id="world"><option value="island">Isla y montañas</option><option value="race">Circuito FPV</option></select>
+ <button id="reset">Reiniciar</button>
+ <button id="gyro">Activar giroscopio</button>
+ <button id="vr" class="primary">VR dividido</button>
+ <button id="helpBtn">Ayuda</button>
+</div>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+(() => {
+'use strict';
+const canvas=document.querySelector('#scene'), toastEl=document.querySelector('#toast');
+const toast=(s)=>{toastEl.textContent=s;toastEl.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>toastEl.style.display='none',2600)};
+if(!window.THREE){toast('No se pudo cargar el motor 3D. Comprueba Internet y vuelve a abrir la app.');return;}
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight);renderer.setClearColor(0x87bce0);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ac9e8,65,230);
+const camera=new THREE.PerspectiveCamera(78,innerWidth/innerHeight,.08,500);
+const leftCam=new THREE.PerspectiveCamera(78,1,.08,500),rightCam=new THREE.PerspectiveCamera(78,1,.08,500);
+const hemi=new THREE.HemisphereLight(0xc9eaff,0x33442d,2.0);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff0d1,2.2);sun.position.set(-40,70,30);sun.castShadow=true;scene.add(sun);
+const mat=(c,r=.8)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const groundMat=mat(0x426b43),rockMat=mat(0x637c83),treeMat=mat(0x1c684b),trunkMat=mat(0x60442c),gateMat=mat(0x16d7ed);
+let worldGroup=new THREE.Group();scene.add(worldGroup);
+function addBox(parent,x,y,z,sx,sy,sz,m){const o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o}
+function makeTree(x,z,s=1){const g=new THREE.Group();g.position.set(x,0,z);g.scale.setScalar(s);const t=new THREE.Mesh(new THREE.CylinderGeometry(.18,.28,2,7),trunkMat);t.position.y=1;t.castShadow=true;g.add(t);for(let i=0;i<3;i++){const c=new THREE.Mesh(new THREE.ConeGeometry(1.1-i*.16,2.3,7),treeMat);c.position.y=2+i*.8;c.castShadow=true;g.add(c)}worldGroup.add(g)}
+function makeGate(x,y,z){const g=new THREE.Group();g.position.set(x,y,z);const m=gateMat;const a=new THREE.Mesh(new THREE.BoxGeometry(4,.18,.18),m),b=new THREE.Mesh(new THREE.BoxGeometry(.18,3,.18),m),c=b.clone();a.position.y=1.5;b.position.x=-2;c.position.x=2;c.position.y=1.5;g.add(a,b,c);worldGroup.add(g)}
+function buildWorld(type){
+ while(worldGroup.children.length) {const o=worldGroup.children.pop();o.geometry?.dispose();}
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(500,500),groundMat);ground.rotation.x=-Math.PI/2;ground.position.y=-.15;ground.receiveShadow=true;worldGroup.add(ground);
+ if(type==='island'){
+  for(let i=0;i<24;i++){let x=(Math.random()-.5)*180,z=-35-Math.random()*150;let h=8+Math.random()*24;const m=new THREE.Mesh(new THREE.ConeGeometry(8+Math.random()*9,h,7),rockMat);m.position.set(x,h/2-1,z);m.rotation.y=Math.random()*3;m.castShadow=true;worldGroup.add(m);}
+  for(let i=0;i<100;i++){let x=(Math.random()-.5)*150,z=(Math.random()-.5)*150;makeTree(x,z,.55+Math.random()*.8);}
+  for(let i=0;i<12;i++)addBox(worldGroup,(Math.random()-.5)*90,1.4,-20-Math.random()*90,4,3,4,mat(0xc4a77a));
+ }else{
+  const dark=mat(0x293b4d);for(let i=0;i<24;i++){let x=(Math.random()-.5)*90,z=-15-i*6;addBox(worldGroup,x,2,z,4,4,4,dark);}
+  for(let i=0;i<9;i++)makeGate((i%3-1)*9,2.5,-15-i*17);
+  for(let i=0;i<50;i++){let x=(Math.random()-.5)*110,z=-Math.random()*170;addBox(worldGroup,x,.5,z,1,1,1,mat(i%2?0xffa329:0x1c9dce));}
+ }
+}
+buildWorld('island');
+const drone=new THREE.Group();scene.add(drone);
+const body=new THREE.Mesh(new THREE.BoxGeometry(.65,.18,.42),mat(0x202c3b,.4));drone.add(body);
+const armMat=mat(0x151b25);for(let i=0;i<4;i++){const a=new THREE.Mesh(new THREE.BoxGeometry(.55,.07,.07),armMat);a.rotation.y=Math.PI/4+i*Math.PI/2;drone.add(a);const p=new THREE.Mesh(new THREE.CylinderGeometry(.28,.28,.025,20),mat(0x273c4d));p.position.set(Math.cos(i*Math.PI/2)*.48,.12,Math.sin(i*Math.PI/2)*.48);drone.add(p);}
+const camMount=new THREE.Group();camMount.position.set(0,.12,-.1);drone.add(camMount);camMount.add(camera);
+let pos=new THREE.Vector3(0,2,8),vel=new THREE.Vector3(),yaw=0,pitch=0,roll=0,throttle=.25,vr=false,gyro=false,headYaw=0,headPitch=0;
+const input={x:0,y:0,thr:0,yaw:0};
+function reset(){pos.set(0,2,8);vel.set(0,0,0);yaw=0;pitch=0;roll=0;throttle=.25;drone.position.copy(pos);toast('Vuelo reiniciado');}
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);
+function updateGamepad(){const pads=navigator.getGamepads?.()||[];for(const p of pads){if(!p)continue;input.x=p.axes[0]||0;input.y=p.axes[1]||0;input.yaw=p.axes[2]||0;if(p.axes.length>3)input.thr=-(p.axes[3]||0);if(p.buttons[0]?.pressed)reset();break;}}
+function animate(){requestAnimationFrame(animate);updateGamepad();const dt=Math.min(clock.getDelta(),.035);
+ yaw-=input.yaw*dt*1.8;pitch=THREE.MathUtils.clamp(pitch+input.y*dt*1.4,-.85,.85);roll=THREE.MathUtils.lerp(roll,-input.x*.48,.08);
+ throttle=THREE.MathUtils.clamp(throttle+input.thr*dt*.65,-.2,1);
+ const forward=new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw));const right=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw));
+ const desired=forward.multiplyScalar(-pitch*9).add(right.multiplyScalar(input.x*7));desired.y=throttle*12-3;
+ vel.lerp(desired,.035);pos.addScaledVector(vel,dt);pos.y=Math.max(.45,pos.y);pos.y=Math.min(70,pos.y);
+ drone.position.copy(pos);drone.rotation.order='YXZ';drone.rotation.y=yaw;drone.rotation.x=pitch;drone.rotation.z=roll;
+ camera.rotation.set(headPitch,headYaw,0,'YXZ');
+ leftCam.position.copy(camera.getWorldPosition(new THREE.Vector3())).add(new THREE.Vector3(-.032,0,0).applyAxisAngle(new THREE.Vector3(0,1,0),yaw));
+ rightCam.position.copy(camera.getWorldPosition(new THREE.Vector3())).add(new THREE.Vector3(.032,0,0).applyAxisAngle(new THREE.Vector3(0,1,0),yaw));
+ leftCam.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()));rightCam.quaternion.copy(leftCam.quaternion);
+ const speed=vel.length()*3.6;document.querySelector('#speed').textContent='SPD '+speed.toFixed(0);document.querySelector('#alt').textContent='ALT '+pos.y.toFixed(1);document.querySelector('#mode').textContent=vr?'VR SPLIT':'NORMAL';
+ if(vr){renderer.setScissorTest(true);const w=Math.floor(innerWidth/2),h=innerHeight;leftCam.aspect=w/h;rightCam.aspect=w/h;leftCam.updateProjectionMatrix();rightCam.updateProjectionMatrix();renderer.setViewport(0,0,w,h);renderer.setScissor(0,0,w,h);renderer.render(scene,leftCam);renderer.setViewport(w,0,innerWidth-w,h);renderer.setScissor(w,0,innerWidth-w,h);renderer.render(scene,rightCam);renderer.setScissorTest(false);}
+ else{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setViewport(0,0,innerWidth,innerHeight);renderer.render(scene,camera);}
+}
+const clock=new THREE.Clock();animate();
+document.querySelector('#world').addEventListener('change',e=>{buildWorld(e.target.value);reset();});
+document.querySelector('#reset').onclick=reset;
+document.querySelector('#vr').onclick=()=>{vr=!vr;document.body.classList.toggle('vr',vr);document.querySelector('#vr').textContent=vr?'Salir de VR':'VR dividido';toast(vr?'Modo VR dividido activado':'Modo normal activado');};
+document.querySelector('#helpBtn').onclick=()=>document.querySelector('#help').classList.toggle('hidden');
+document.querySelector('#gyro').onclick=async()=>{
+ try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){const p=await DeviceOrientationEvent.requestPermission();if(p!=='granted')throw Error('Permiso denegado');}
+ addEventListener('deviceorientation',e=>{if(e.alpha==null)return;headYaw=THREE.MathUtils.clamp((e.gamma||0)*Math.PI/180,-.8,.8);headPitch=THREE.MathUtils.clamp(((e.beta||0)-45)*Math.PI/180,-.65,.65);});
+ gyro=true;toast('Giroscopio activado');}catch(e){toast('No se pudo activar. Permite el movimiento en iOS y prueba de nuevo.');}
+};
+function bindStick(el,nub,cb,vertical=true){let active=false,id=null;const move=e=>{if(!active||e.pointerId!==id)return;const r=el.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let dx=(e.clientX-cx)/(r.width/2-22),dy=(e.clientY-cy)/(r.height/2-22);dx=THREE.MathUtils.clamp(dx,-1,1);dy=THREE.MathUtils.clamp(dy,-1,1);nub.style.transform=`translate(${dx*35}px,${dy*35}px)`;cb(dx,dy);};el.addEventListener('pointerdown',e=>{active=true;id=e.pointerId;el.setPointerCapture(id);move(e)});el.addEventListener('pointermove',move);const end=e=>{if(e.pointerId!==id)return;active=false;nub.style.transform='translate(0,0)';cb(0,0)};el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);}
+bindStick(document.querySelector('#stick'),document.querySelector('#nub'),(x,y)=>{input.x=x;input.y=y;});
+bindStick(document.querySelector('#throttle'),document.querySelector('#thrNub'),(x,y)=>{input.thr=-y;});
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+})();
+</script>
+</body></html>
